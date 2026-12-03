@@ -69,7 +69,9 @@ jobs:
       - name: Persistence and SSE tests
         run: python test_persistence_eviction_sse.py
       - name: Coalescing, cancellation and isolation tests
-        run: python test_coalescing.py --suite
+        run: |
+          python -m unittest test_coalescing_port_probe
+          python test_coalescing.py --suite
 
   package:
     needs: [check, integration]

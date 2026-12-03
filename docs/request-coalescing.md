@@ -115,6 +115,7 @@ cache-off mode also bypass it. The existing interrupted-SSE behavior remains.
 
 ```text
 cargo build --locked
+python -m unittest test_coalescing_port_probe
 python test_coalescing.py --suite --output docs/benchmarks/coalescing-on.json
 python test_coalescing.py --coalescing off --output docs/benchmarks/coalescing-off.json
 ```
@@ -123,6 +124,9 @@ The harness uses Python's standard library, a counted local threaded HTTP server
 100 concurrent clients and an explicitly artificial 250 ms upstream delay. It
 starts and stops its own proxy process. Port 8080 must be free; it never kills a
 different process. Run the cases serially because the proxy uses that fixed port.
+The port preflight permits Unix TIME_WAIT from a stopped fixture but rejects an
+existing live listener; its regression covers both cases on Linux. Windows
+retains the conservative bind check without SO_REUSEADDR.
 When using an alternate Cargo target directory, set `STACK_INTERCEPT_TEST_BIN` to
 the binary. The JSON report records OS/Python/core count, debug profile, successful
 responses, upstream executions, shared-response headers and p50/p95 latency.

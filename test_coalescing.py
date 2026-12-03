@@ -19,6 +19,16 @@ import time
 ROOT = Path(__file__).resolve().parent
 
 
+def check_proxy_port_available(port=8080):
+    with socket.socket() as probe:
+        if os.name != "nt":
+            # A stopped fixture can leave TIME_WAIT sockets on Unix. Reuse
+            # those, while bind still rejects a live listener (no REUSEPORT).
+            # Do not set this on Windows, where it can steal an occupied port.
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        probe.bind(("127.0.0.1", port))
+
+
 class Upstream(http.server.ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 256
@@ -83,8 +93,7 @@ def main():
         binary = binary.with_suffix(".exe")
     if not binary.is_file():
         raise SystemExit(f"Build the proxy or set STACK_INTERCEPT_TEST_BIN: {binary}")
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 8080))  # Do not take over another process's port.
+    check_proxy_port_available()
     upstream = Upstream()
     threading.Thread(target=upstream.serve_forever, daemon=True).start()
     env = {k: v for k, v in os.environ.items()
