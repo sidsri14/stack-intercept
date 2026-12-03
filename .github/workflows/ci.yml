@@ -23,11 +23,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Run DriftGuard
         uses: sidsri14/driftguard@v1
         with:
           env-scope: all
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          comment-pr: 'false'
 
   build:
     needs: [check]
