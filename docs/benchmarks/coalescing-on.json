@@ -9,8 +9,8 @@
   "successful_responses": 100,
   "unique_response_bodies": 1,
   "shared_response_headers": 99,
-  "latency_ms_p50": 274.613,
-  "latency_ms_p95": 283.081,
+  "latency_ms_p50": 271.468,
+  "latency_ms_p95": 277.063,
   "artificial_upstream_delay_ms": 250,
   "scope": "one process, local mock, no provider calls; not production performance or savings"
 }

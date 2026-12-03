@@ -108,7 +108,7 @@ impl ProxyConfig {
                 Ok(s) => s,
                 Err(e) => {
                     eprintln!(
-                        "FATAL: STACK_INTERCEPT_CONFIG={} â€” file not found: {}",
+                        "FATAL: STACK_INTERCEPT_CONFIG={} — file not found: {}",
                         path, e
                     );
                     std::process::exit(1);
@@ -415,7 +415,7 @@ mod tests {
         assert_eq!(invalid.coalesce_max_response_bytes, 2 * 1024 * 1024);
     }
 
-    // Test 1a: Subprocess helper â€” only runs when invoked by
+    // Test 1a: Subprocess helper — only runs when invoked by
     // test_config_file_missing_exits via subprocess. Do not run standalone.
     // This function calls ProxyConfig::load() with STACK_INTERCEPT_CONFIG
     // pointing to a non-existent file, which triggers process::exit(1).
@@ -438,7 +438,7 @@ mod tests {
         panic!("ProxyConfig::load() should have called process::exit(1) for missing config file");
     }
 
-    // Test 1b: Verify that explicit STACK_INTERCEPT_CONFIG + missing file â†’ exit(1).
+    // Test 1b: Verify that explicit STACK_INTERCEPT_CONFIG + missing file → exit(1).
     #[test]
     fn test_config_file_missing_exits() {
         let _lock = CONFIG_TEST_MUTEX.lock().unwrap();

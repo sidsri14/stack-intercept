@@ -1,0 +1,16 @@
+{
+  "coalescing": "off",
+  "clients": 100,
+  "platform": "Windows-11-10.0.26300-SP0",
+  "logical_cpus": 16,
+  "python": "3.12.10",
+  "profile": "debug",
+  "upstream_calls": 100,
+  "successful_responses": 100,
+  "unique_response_bodies": 1,
+  "shared_response_headers": 0,
+  "latency_ms_p50": 289.489,
+  "latency_ms_p95": 303.407,
+  "artificial_upstream_delay_ms": 250,
+  "scope": "one process, local mock, no provider calls; not production performance or savings"
+}

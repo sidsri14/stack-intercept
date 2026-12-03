@@ -974,16 +974,22 @@ impl SharedResponse {
     }
 }
 
-fn credential_fingerprint(headers: &HeaderMap) -> String {
-    format!(
-        "{:x}",
-        Sha256::digest(
-            headers
-                .get("authorization")
-                .map(|v| v.as_bytes())
-                .unwrap_or_default()
-        )
-    )
+fn cache_identity_fingerprint(config: &ProxyConfig, headers: &HeaderMap) -> String {
+    let mut hasher = Sha256::new();
+    for value in [
+        headers.get("authorization"),
+        config
+            .tenant_id_header
+            .as_ref()
+            .and_then(|h| headers.get(h)),
+    ] {
+        hasher.update([u8::from(value.is_some())]);
+        if let Some(value) = value {
+            hasher.update((value.as_bytes().len() as u64).to_le_bytes());
+            hasher.update(value.as_bytes());
+        }
+    }
+    format!("{:x}", hasher.finalize())
 }
 
 fn coalescing_key(
@@ -1201,8 +1207,8 @@ async fn handle_intercept_inner(
     let mut routing_namespace =
         route.cache_namespace(&state.config.upstream_base_url, &requested_model);
     if state.config.coalesce_requests {
-        routing_namespace.push_str(":credential:");
-        routing_namespace.push_str(&credential_fingerprint(&headers));
+        routing_namespace.push_str(":identity:");
+        routing_namespace.push_str(&cache_identity_fingerprint(&state.config, &headers));
     }
 
     let cache_key_hash = cache_key_hash(
@@ -1218,8 +1224,8 @@ async fn handle_intercept_inner(
         route.needs_fallback_key,
     );
     if state.config.coalesce_requests {
-        context_key.push_str(":credential:");
-        context_key.push_str(&credential_fingerprint(&headers));
+        context_key.push_str(":identity:");
+        context_key.push_str(&cache_identity_fingerprint(&state.config, &headers));
     }
 
     // 1. Exact cache lookup (O(1) via HashMap)

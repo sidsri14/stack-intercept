@@ -135,6 +135,17 @@ class HttpCoalescingTests(unittest.TestCase):
                         self.assertEqual(json.loads(body)["credential"], credential)
             self.assertEqual(f.upstream.calls, 4)
 
+    def test_raw_tenant_bytes_and_presence_are_isolated_in_warm_cache(self):
+        with self.fixture() as f:
+            f.upstream.release.set()
+            for headers in ({}, {"x-tenant": ""}, {"x-tenant": "\x80"}, {"x-tenant": "\x81"}):
+                with self.subTest(tenant=repr(headers)):
+                    for attempt in range(2):
+                        status, result_headers, _ = receive(send(payload(), headers))
+                        self.assertEqual(status, 200)
+                        self.assertEqual(result_headers.get("x-stack-intercept"), "miss" if attempt == 0 else "hit")
+            self.assertEqual(f.upstream.calls, 4)
+
     def test_first_connection_cancellation_does_not_cancel_follower(self):
         with self.fixture() as f:
             first = send(payload())

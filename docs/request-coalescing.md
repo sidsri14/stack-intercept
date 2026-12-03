@@ -6,11 +6,11 @@ feature, not a distributed lock or a provider-side exactly-once guarantee.
 
 ## Why a cache is insufficient
 
-A response cache only helps after a response exists. If100 identical requests
-arrive before the first upstream response, all100 can miss and call the provider.
-The original provider-free regression reproduced exactly that:100 successful
-responses caused100 local mock upstream calls. With the coalescer enabled, the
-same workload returned100 successful responses from one upstream execution;
+A response cache only helps after a response exists. If 100 identical requests
+arrive before the first upstream response, all 100 can miss and call the provider.
+The original provider-free regression reproduced exactly that: 100 successful
+responses caused 100 local mock upstream calls. With the coalescer enabled, the
+same workload returned 100 successful responses from one upstream execution;
 99 callers joined the initiating caller's flight.
 
 These are counted local HTTP calls, not provider invoices or measured dollar
@@ -71,8 +71,10 @@ panics or is dropped.
 Request keys include canonical JSON, credential identity, the configured tenant
 header and routing/semantic-cache opt-out headers. Headers are length-framed
 before hashing, and raw credentials are not stored in keys. When this feature is
-enabled, response-cache namespaces also include a credential fingerprint, so a
-warm cache cannot defeat credential isolation. Existing unscoped snapshots are
+enabled, response-cache namespaces also include a length-framed fingerprint of
+the raw authorization and tenant bytes, including header presence. Empty,
+absent and non-ASCII tenant values stay distinct even when a display label cannot
+represent them. A warm cache cannot defeat this identity isolation. Unscoped snapshots are
 not reused by these scoped keys. Tenant labels should be supplied by a trusted
 gateway; coalescing does not authenticate a claimed tenant.
 
@@ -81,12 +83,12 @@ gateway; coalescing does not authenticate a claimed tenant.
 - A caller disconnect does not own the producer. Other callers keep waiting for
   the same execution. If every caller disconnects, work may continue until its
   deadline; the slot is then released.
-- Key or caller saturation rejects immediately with503 and `Retry-After:1`.
+- Key or caller saturation rejects immediately with 503 and `Retry-After: 1`.
   There is no unbounded admission queue.
-- Deadline expiry returns504; an aborted producer returns502. Locally generated
+- Deadline expiry returns 504; an aborted producer returns 502. Locally generated
   coalescing errors do not claim a completed upstream route.
 - Oversized bodies, including bodies without Content-Length, and truncated
-  upstream bodies return502. Body limits are checked during collection before
+  upstream bodies return 502. Body limits are checked during collection before
   inserting the response into the cache. Raw bytes are preserved without lossy
   text expansion.
 - Upstream HTTP failures are shared with the current callers but not cached by
@@ -118,8 +120,8 @@ python test_coalescing.py --coalescing off --output docs/benchmarks/coalescing-o
 ```
 
 The harness uses Python's standard library, a counted local threaded HTTP server,
-100 concurrent clients and an explicitly artificial250ms upstream delay. It
-starts and stops its own proxy process. Port8080 must be free; it never kills a
+100 concurrent clients and an explicitly artificial 250 ms upstream delay. It
+starts and stops its own proxy process. Port 8080 must be free; it never kills a
 different process. Run the cases serially because the proxy uses that fixed port.
 When using an alternate Cargo target directory, set `STACK_INTERCEPT_TEST_BIN` to
 the binary. The JSON report records OS/Python/core count, debug profile, successful
@@ -148,3 +150,14 @@ results, leaving completed-response caching to the existing cache.
 This is independent, AI-assisted engineering with local automated verification.
 It is not claimed client delivery, production employment or a verified reduction
 in real provider spending.
+
+## Recorded local comparison
+
+The final matched debug-binary runs used Windows 11, Python 3.12.10 and 16 logical CPUs, 100 clients and a 250 ms artificial upstream delay. Each row is one local burst, not a statistical production benchmark.
+
+| Mode | Successful responses | Upstream calls | Shared callers | p50 ms | p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| off | 100 | 100 | 0 | 289.489 | 303.407 |
+| on | 100 | 1 | 99 | 271.468 | 277.063 |
+
+Raw records: [off](benchmarks/coalescing-off.json), [on](benchmarks/coalescing-on.json). The counted execution reduction is the demonstrated result. These runs do not establish a general latency improvement, throughput ceiling or monetary saving.

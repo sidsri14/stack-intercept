@@ -30,33 +30,42 @@
 
 Files: add `test_coalescing.py`, `src/coalescing.rs`; update `src/lib.rs`.
 
-- [ ] Restore the local build environment and verify unchanged Rust/Python baseline.
-- [ ] Write and run the real100-concurrent-request regression against the unchanged proxy; record counted upstream executions.
-- [ ] Add registry tests covering the contract; observe failures before implementation.
-- [ ] Implement `Coalescer<T>::run(key, factory)` with shared results, bounded admission, producer deadline, waiter guards and abort/panic cleanup; pass tests.
-- [ ] Commit registry and tests after the meaningful checks pass.
+- [x] Restore the local build environment and verify unchanged Rust/Python baseline.
+- [x] Write and run the real100-concurrent-request regression against the unchanged proxy; record counted upstream executions.
+- [x] Add registry tests covering the contract; observe failures before implementation.
+- [x] Implement `Coalescer<T>::run(key, factory)` with shared results, bounded admission, producer deadline, waiter guards and abort/panic cleanup; pass tests.
+- [x] Commit registry and tests after the meaningful checks pass.
 
 ## Task2 — opt-in HTTP integration and configuration
 
 Files: `src/main.rs`, `src/config.rs`, `.env.example`, `stack-intercept.toml` if present, `test_coalescing.py`.
 
-- [ ] Write failing config/default/override/positive-limit tests and HTTP isolation/cancellation/failure/overflow tests.
-- [ ] Add configuration and central eligibility/keying; preserve disabled path exactly.
-- [ ] Integrate response snapshots, shared error mapping, credential cache scope and bounded upstream body collection before cache insertion.
-- [ ] Pass100-caller/cancellation/isolation/recovery/bypass tests and existing suites.
-- [ ] Commit the integrated feature.
+- [x] Write failing config/default/override/positive-limit tests and HTTP isolation/cancellation/failure/overflow tests.
+- [x] Add configuration and central eligibility/keying; preserve disabled path exactly.
+- [x] Integrate response snapshots, shared error mapping, credential cache scope and bounded upstream body collection before cache insertion.
+- [x] Pass100-caller/cancellation/isolation/recovery/bypass tests and existing suites.
+- [x] Commit the integrated feature.
 
 ## Task3 — reproducible engineering evidence and final review
 
 Files: `docs/request-coalescing.md`, `README.md`, `.github/workflows/ci.yml`, harness result artifact generated locally.
 
-- [ ] Wire the local mock concurrency suite into CI and document flags/limits/semantics.
-- [ ] Run off/on measurements, report real call counts and latency with environment/limitations; retain regression evidence.
-- [ ] Run `cargo fmt --check`, strict Clippy, Rust tests, build and all four Python suites against the feature binary.
-- [ ] Review the complete branch, fix blocking findings with regression tests, then commit and prepare the branch for review without merging it into master automatically.
+- [x] Wire the local mock concurrency suite into CI and document flags/limits/semantics.
+- [x] Run off/on measurements, report real call counts and latency with environment/limitations; retain regression evidence.
+- [x] Run `cargo fmt --check`, strict Clippy, Rust tests, build and all four Python suites against the feature binary.
+- [x] Review the complete branch, fix blocking findings with regression tests, then commit and prepare the branch for review without merging it into master automatically.
 
 ## Execution ledger
 
 - Baseline source:4cb18e5 (only `.worktrees/` ignore rule added to clean master before isolation).
 - Windows build helper supplies LIB/PATH without INCLUDE; Windows SDK Include/Lib directories are actually absent. Both initial build attempts stopped in native dependencies before project compilation. Official Microsoft portable SDK headers/x64 libraries are being acquired under D:, with no system installer or spending.
 - Ruling: reuse ignored `D:\\stack-intercept\\target` with at most two build jobs; source edits stay in this worktree. Existing Python suites can run from the original checkout against this shared feature binary, since their unchanged harness hardcodes `./target/debug`.
+
+- Baseline verified after portable SDK recovery:38 Rust tests and existing64/60/27HTTP checks passed. No source behavior changed to restore the toolchain.
+- RED:100 concurrent real HTTP requests caused100 upstream calls. GREEN:100 successes,1 upstream call,99 shared callers.
+- Final checks:52 Rust tests;64mock+60routing+27persistence/SSE checks;15 new HTTP test groups (with subcases); formatting, strict Clippy and DriftGuard passed. Local MSVC linking retains the baseline LNK4098 CRT warning; no warning was suppressed.
+- Ruling: opt-in reactive fallback results are shared but not cached under the original primary route. A recovery regression demonstrated the old fallback-body/primary-header mismatch; exclusion fixed it without changing disabled behavior.
+- Ruling: response collection preserves raw bytes when participating. An invalid-UTF8 boundary test exposed expansion after a lossy conversion, which is now avoided; disabled behavior stays compatible.
+- One independent read-only review of4cb18e5..696058e found no Critical and one Important issue: raw/empty/absent tenant values collapsed in warm-cache namespaces. The HTTP regression failed on empty/0x80/0x81 values, then passed after length-framed raw identity scoping was applied to both exact/semantic namespaces. Minor punctuation and baseline-metadata findings were also corrected. No second reviewer dispatched.
+- Review declined production throughput/savings, distributed guarantees, business-history claims and unrelated existing semantic/SSE behavior. Those claims are not made by this feature. Semantic model inference was not run; no model weights or real-provider calls were used.
+- Evidence logs: D:/stack-intercept/target/coalescing-verification/. Case study and matched off/on JSON live in docs/. Source remains on feat/request-coalescing, not merged into master.

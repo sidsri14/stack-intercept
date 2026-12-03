@@ -8,5 +8,8 @@
   "latency_ms_p50": 283.188,
   "latency_ms_p95": 296.019,
   "artificial_upstream_delay_ms": 250,
-  "scope": "one process, local mock, no provider calls; not production performance or savings"
+  "scope": "one process, local mock, no provider calls; not production performance or savings",
+  "proxy_revision": "4cb18e5",
+  "coalescing_available": false,
+  "note": "The on flag was requested, but this baseline revision did not implement coalescing and ignored it."
 }
