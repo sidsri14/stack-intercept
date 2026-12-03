@@ -1,0 +1,12 @@
+{
+  "coalescing": "on",
+  "clients": 100,
+  "upstream_calls": 100,
+  "successful_responses": 100,
+  "unique_response_bodies": 1,
+  "shared_response_headers": 0,
+  "latency_ms_p50": 283.188,
+  "latency_ms_p95": 296.019,
+  "artificial_upstream_delay_ms": 250,
+  "scope": "one process, local mock, no provider calls; not production performance or savings"
+}

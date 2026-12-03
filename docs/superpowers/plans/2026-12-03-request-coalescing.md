@@ -1,0 +1,62 @@
+# Bounded Request Coalescing Implementation Plan
+
+> **For agentic workers:** Use superpowers:executing-plans to implement this plan task-by-task. One whole-branch review follows verification.
+
+**Goal:** Share concurrent eligible JSON requests safely, with bounded admission and cancellation-independent producers, then publish reproducible local evidence.
+
+**Architecture:** A small generic Tokio watch-channel registry in the library owns per-key shared results and producer cleanup. The HTTP wrapper opts eligible requests into it; the existing handler retains routing/cache logic and gains a bounded upstream-body reader for participating requests.
+
+**Tech Stack:** Existing Rust/Tokio/Axum/reqwest/SHA256 dependencies; Python standard-library local HTTP harness. No additional runtime dependency required.
+
+**Spec:** `docs/superpowers/specs/2026-12-03-request-coalescing.md`
+
+## Global constraints
+
+- Opt-in; non-streaming cache-eligible requests only. Raw SSE passthrough preserved.
+- Positive defaults:64 keys,128 callers/key,30seconds,2MiB response.
+- No paid upstream calls/model downloads; two Cargo jobs and existing build cache.
+- Credential/tenant/control-header isolation, guard-based cleanup, bounded read before cache insertion.
+- Do not claim whole-process memory bounds, distributed coalescing or provider exactly-once execution.
+
+## Review focus
+
+- Producer completes before a follower subscribes: no missed result; exercise registry race tests.
+- First caller disappears: a surviving HTTP caller still receives the response; test both module and HTTP paths.
+- Different credentials with a warm cache: never reuse another credential's response; HTTP isolation test includes subsequent cache hits.
+- Malformed/truncated or oversized bodies: fail participants, do not insert partial cache data, allow recovery; HTTP tests.
+- Disable/no-store/tools/streaming: preserve current behavior, raw bytes and failure semantics; HTTP bypass tests and existing SSE suite.
+
+## Task1 — establish the regression and bounded registry
+
+Files: add `test_coalescing.py`, `src/coalescing.rs`; update `src/lib.rs`.
+
+- [ ] Restore the local build environment and verify unchanged Rust/Python baseline.
+- [ ] Write and run the real100-concurrent-request regression against the unchanged proxy; record counted upstream executions.
+- [ ] Add registry tests covering the contract; observe failures before implementation.
+- [ ] Implement `Coalescer<T>::run(key, factory)` with shared results, bounded admission, producer deadline, waiter guards and abort/panic cleanup; pass tests.
+- [ ] Commit registry and tests after the meaningful checks pass.
+
+## Task2 — opt-in HTTP integration and configuration
+
+Files: `src/main.rs`, `src/config.rs`, `.env.example`, `stack-intercept.toml` if present, `test_coalescing.py`.
+
+- [ ] Write failing config/default/override/positive-limit tests and HTTP isolation/cancellation/failure/overflow tests.
+- [ ] Add configuration and central eligibility/keying; preserve disabled path exactly.
+- [ ] Integrate response snapshots, shared error mapping, credential cache scope and bounded upstream body collection before cache insertion.
+- [ ] Pass100-caller/cancellation/isolation/recovery/bypass tests and existing suites.
+- [ ] Commit the integrated feature.
+
+## Task3 — reproducible engineering evidence and final review
+
+Files: `docs/request-coalescing.md`, `README.md`, `.github/workflows/ci.yml`, harness result artifact generated locally.
+
+- [ ] Wire the local mock concurrency suite into CI and document flags/limits/semantics.
+- [ ] Run off/on measurements, report real call counts and latency with environment/limitations; retain regression evidence.
+- [ ] Run `cargo fmt --check`, strict Clippy, Rust tests, build and all four Python suites against the feature binary.
+- [ ] Review the complete branch, fix blocking findings with regression tests, then commit and prepare the branch for review without merging it into master automatically.
+
+## Execution ledger
+
+- Baseline source:4cb18e5 (only `.worktrees/` ignore rule added to clean master before isolation).
+- Windows build helper supplies LIB/PATH without INCLUDE; Windows SDK Include/Lib directories are actually absent. Both initial build attempts stopped in native dependencies before project compilation. Official Microsoft portable SDK headers/x64 libraries are being acquired under D:, with no system installer or spending.
+- Ruling: reuse ignored `D:\\stack-intercept\\target` with at most two build jobs; source edits stay in this worktree. Existing Python suites can run from the original checkout against this shared feature binary, since their unchanged harness hardcodes `./target/debug`.
