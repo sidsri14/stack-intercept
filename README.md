@@ -143,6 +143,8 @@ distributed or provider-side exactly-once guarantee.
 
 See [design, failure cases and local measurements](docs/request-coalescing.md).
 The provider-free regression is `python test_coalescing.py --suite` after building.
+The [seeded state-model checks](docs/coalescing-model-checks.md) compare the real
+registry with an independent lifecycle model and save replayable failure traces.
 
 ## Download
 

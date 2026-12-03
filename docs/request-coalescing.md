@@ -141,6 +141,11 @@ These tests are repeatable regression evidence, not exhaustive model checking,
 real-provider compatibility, a production throughput benchmark or proof of
 customer adoption. No API keys, model weights or paid services are required.
 
+The [seeded registry model harness](coalescing-model-checks.md) additionally
+compares controlled cancellation, overload, completion and timeout schedules
+against an independent reference model. It complements the HTTP suite; it does
+not expand its evidence into exhaustive scheduling or formal verification.
+
 ## Trade-offs and alternatives
 
 Holding a mutex throughout the upstream call would serialize unrelated keys.
