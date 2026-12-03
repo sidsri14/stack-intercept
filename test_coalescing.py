@@ -6,6 +6,7 @@ import http.client
 import http.server
 import json
 import os
+import platform
 from pathlib import Path
 import socket
 import statistics
@@ -27,11 +28,13 @@ class Upstream(http.server.ThreadingHTTPServer):
         self.condition = threading.Condition()
         self.calls = 0
         self.release = threading.Event()
+        self.mode = "ok"
+        self.delay = 0.25
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        payload = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
         with self.server.condition:
             self.server.calls += 1
             self.server.condition.notify_all()
@@ -39,15 +42,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_error(504)
             return
         # Explicit artificial upstream latency; this is not a provider benchmark.
-        time.sleep(0.25)
-        body = json.dumps({"choices": [{"message": {"content": "local mock result"}}]}).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
+        time.sleep(self.server.delay)
+        mode = self.server.mode
+        body = json.dumps({"choices": [{"message": {"content": "local mock result"}}],
+                           "credential": self.headers.get("Authorization", ""),
+                           "model": payload.get("model")}).encode()
+        if payload.get("stream"):
+            body = b'data: {"choices":[{"delta":{"content":"local stream"}}]}\n\ndata: [DONE]\n\n'
+        if mode.startswith("oversized"):
+            body = b"x" * 4096
+        if mode == "binary":
+            body = b"\xff" * 200
+        if mode in ("fail", "rate_limit"):
+            body = b'{"error":"mock upstream failure"}'
+        self.send_response(500 if mode == "fail" else 429 if mode == "rate_limit" else 200)
+        self.send_header("Content-Type", "text/event-stream" if payload.get("stream") else "application/json")
+        if mode != "oversized_unknown_length":
+            self.send_header("Content-Length", str(len(body) + 10 if mode == "truncated" else len(body)))
         self.end_headers()
         try:
             self.wfile.write(body)
-        except (BrokenPipeError, ConnectionResetError):
+        except ConnectionError:
             pass
 
     def log_message(self, *_):
@@ -59,6 +74,7 @@ def main():
     parser.add_argument("--coalescing", choices=["on", "off"], default="on")
     parser.add_argument("--clients", type=int, default=100)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--suite", action="store_true", help="also run HTTP failure/isolation regressions")
     args = parser.parse_args()
     if not 1 <= args.clients <= 128:
         parser.error("clients must be between1 and128")
@@ -129,6 +145,8 @@ def main():
                 results = [f.result(timeout=20) for f in futures]
             latencies = sorted(x["latency_ms"] for x in results)
             report = {"coalescing": args.coalescing, "clients": args.clients,
+                      "platform": platform.platform(), "logical_cpus": os.cpu_count(),
+                      "python": platform.python_version(), "profile": "debug",
                       "upstream_calls": upstream.calls, "successful_responses": sum(x["status"] == 200 for x in results),
                       "unique_response_bodies": len({x["body"] for x in results}),
                       "shared_response_headers": sum(x["shared"] == "true" for x in results),
@@ -154,6 +172,9 @@ def main():
                 proc.wait(timeout=5)
             upstream.shutdown()
             upstream.server_close()
+    if args.suite:
+        from test_coalescing_failures import run_suite
+        run_suite(binary)
 
 
 if __name__ == "__main__":

@@ -316,6 +316,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn abandoning_all_callers_does_not_leak_the_producer_slot() {
+        let c = Coalescer::new(Limits {
+            timeout: Duration::from_millis(20),
+            ..limits()
+        })
+        .unwrap();
+        let caller = {
+            let c = c.clone();
+            tokio::spawn(async move { c.run("key".into(), || std::future::pending::<u8>()).await })
+        };
+        admitted(&c, "key", 1).await;
+        caller.abort();
+        assert!(caller.await.unwrap_err().is_cancelled());
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while !c.inner.flights.lock().unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("abandoned producer did not release its slot");
+        assert_eq!(*c.run("key".into(), || async { 9 }).await.unwrap().value, 9);
+    }
+
+    #[tokio::test]
     async fn producer_panic_wakes_callers_and_cleans_up() {
         let c = Coalescer::<u8>::new(limits()).unwrap();
         let result = c

@@ -9,7 +9,7 @@ use crate::config::ProxyConfig;
 use crate::embeddings::LocalPredictor;
 use crate::router::evaluate_routing;
 use axum::{
-    body::{Body, Bytes},
+    body::{to_bytes, Body, Bytes},
     extract::{ConnectInfo, DefaultBodyLimit, Query, State},
     http::response::Builder as ResponseBuilder,
     http::{HeaderMap, Response, StatusCode},
@@ -22,6 +22,10 @@ use futures_util::stream;
 use futures_util::StreamExt;
 use reqwest::Client;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
+use stack_intercept::coalescing::{
+    Coalescer, Failure as CoalescingFailure, Limits as CoalescingLimits,
+};
 use stack_intercept::simd::compute_vector_dot;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -176,6 +180,7 @@ struct AppState {
     client: Client,
     metrics: Metrics,
     last_persist: Mutex<std::time::Instant>,
+    coalescer: Coalescer<SharedResponse>,
 }
 
 #[tokio::main]
@@ -226,6 +231,12 @@ async fn main() {
         None
     };
 
+    let coalescer = Coalescer::new(CoalescingLimits {
+        max_keys: config.coalesce_max_in_flight,
+        max_callers_per_key: config.coalesce_max_callers_per_key,
+        timeout: std::time::Duration::from_secs(config.coalesce_timeout_secs),
+    })
+    .expect("validated positive coalescing limits");
     let shared_state = Arc::new(AppState {
         predictor,
         index: DashMap::new(),
@@ -237,6 +248,7 @@ async fn main() {
         client: Client::new(),
         metrics: Metrics::new(),
         last_persist: Mutex::new(std::time::Instant::now() - std::time::Duration::from_secs(10)),
+        coalescer,
     });
 
     // Restore cache from disk snapshot on startup
@@ -920,15 +932,171 @@ async fn admin_config(
         "reactive_failover": state.config.reactive_failover,
         "failover_model": state.config.failover_model,
         "failover_status_codes": state.config.failover_status_codes,
+        "coalesce_requests": state.config.coalesce_requests,
+        "coalesce_max_in_flight": state.config.coalesce_max_in_flight,
+        "coalesce_max_callers_per_key": state.config.coalesce_max_callers_per_key,
+        "coalesce_timeout_secs": state.config.coalesce_timeout_secs,
+        "coalesce_max_response_bytes": state.config.coalesce_max_response_bytes,
     });
     (StatusCode::OK, Json(resp)).into_response()
+}
+
+struct SharedResponse {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: Bytes,
+}
+
+impl SharedResponse {
+    fn error(status: StatusCode, message: &str) -> Self {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-type", "application/json".parse().unwrap());
+        headers.insert("x-stack-intercept", "error".parse().unwrap());
+        if status == StatusCode::SERVICE_UNAVAILABLE {
+            headers.insert("retry-after", "1".parse().unwrap());
+        }
+        Self {
+            status,
+            headers,
+            body: Bytes::from(serde_json::json!({"error":{"message":message}}).to_string()),
+        }
+    }
+
+    fn response(&self, shared: bool) -> Response<Body> {
+        let mut response = Response::new(Body::from(self.body.clone()));
+        *response.status_mut() = self.status;
+        *response.headers_mut() = self.headers.clone();
+        response.headers_mut().insert(
+            "x-stack-intercept-coalesced",
+            if shared { "true" } else { "false" }.parse().unwrap(),
+        );
+        response
+    }
+}
+
+fn credential_fingerprint(headers: &HeaderMap) -> String {
+    format!(
+        "{:x}",
+        Sha256::digest(
+            headers
+                .get("authorization")
+                .map(|v| v.as_bytes())
+                .unwrap_or_default()
+        )
+    )
+}
+
+fn coalescing_key(
+    config: &ProxyConfig,
+    headers: &HeaderMap,
+    payload: &serde_json::Value,
+) -> Option<String> {
+    if !config.coalesce_requests
+        || !config.is_cache_enabled()
+        || payload["stream"].as_bool().unwrap_or(false)
+        || !is_eligible(payload)
+    {
+        return None;
+    }
+    let mut hasher = Sha256::new();
+    let json = canonical_json(payload);
+    hasher.update((json.len() as u64).to_le_bytes());
+    hasher.update(json.as_bytes());
+    for value in [
+        headers.get("authorization"),
+        config
+            .tenant_id_header
+            .as_ref()
+            .and_then(|h| headers.get(h)),
+        headers.get("x-stack-intercept-no-route"),
+        headers.get("x-stack-intercept-no-semantic-cache"),
+    ] {
+        hasher.update([u8::from(value.is_some())]);
+        if let Some(value) = value {
+            hasher.update((value.as_bytes().len() as u64).to_le_bytes());
+            hasher.update(value.as_bytes());
+        }
+    }
+    Some(format!("{:x}", hasher.finalize()))
 }
 
 async fn handle_intercept(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(payload): Json<serde_json::Value>,
-) -> impl IntoResponse {
+) -> Response<Body> {
+    let Some(key) = coalescing_key(&state.config, &headers, &payload) else {
+        return handle_intercept_inner(State(state), headers, Json(payload), None).await;
+    };
+    let producer_state = Arc::clone(&state);
+    let limit = state.config.coalesce_max_response_bytes;
+    match state
+        .coalescer
+        .run(key, move || async move {
+            let response =
+                handle_intercept_inner(State(producer_state), headers, Json(payload), Some(limit))
+                    .await;
+            let (parts, body) = response.into_parts();
+            match to_bytes(body, limit).await {
+                Ok(body) => SharedResponse {
+                    status: parts.status,
+                    headers: parts.headers,
+                    body,
+                },
+                Err(_) => SharedResponse::error(
+                    StatusCode::BAD_GATEWAY,
+                    "Response cannot be shared within configured body limit",
+                ),
+            }
+        })
+        .await
+    {
+        Ok(result) => result.value.response(result.shared),
+        Err(CoalescingFailure::Overloaded) => SharedResponse::error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Coalescing capacity exhausted",
+        )
+        .response(false),
+        Err(CoalescingFailure::TimedOut) => SharedResponse::error(
+            StatusCode::GATEWAY_TIMEOUT,
+            "Coalesced upstream execution timed out",
+        )
+        .response(false),
+        Err(CoalescingFailure::Aborted) => SharedResponse::error(
+            StatusCode::BAD_GATEWAY,
+            "Coalesced upstream execution aborted",
+        )
+        .response(false),
+    }
+}
+
+async fn read_bounded_body(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<Bytes, &'static str> {
+    if response.content_length().is_some_and(|n| n > limit as u64) {
+        return Err("Upstream response exceeds coalescing body limit");
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Upstream response body failed")?
+    {
+        if chunk.len() > limit.saturating_sub(body.len()) {
+            return Err("Upstream response exceeds coalescing body limit");
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(Bytes::from(body))
+}
+
+async fn handle_intercept_inner(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(payload): Json<serde_json::Value>,
+    body_limit: Option<usize>,
+) -> Response<Body> {
     let orig_auth = headers
         .get("authorization")
         .and_then(|h| h.to_str().ok())
@@ -1030,8 +1198,12 @@ async fn handle_intercept(
     // Build routing namespace for cache key isolation (always present —
     // passthrough and fallback each get a unique, versioned namespace so
     // future routing policy changes don't accidentally share cache keys).
-    let routing_namespace =
+    let mut routing_namespace =
         route.cache_namespace(&state.config.upstream_base_url, &requested_model);
+    if state.config.coalesce_requests {
+        routing_namespace.push_str(":credential:");
+        routing_namespace.push_str(&credential_fingerprint(&headers));
+    }
 
     let cache_key_hash = cache_key_hash(
         &payload,
@@ -1039,12 +1211,16 @@ async fn handle_intercept(
         &state.config.upstream_base_url,
         Some(&routing_namespace),
     );
-    let context_key = build_context_key(
+    let mut context_key = build_context_key(
         &payload,
         &tenant_id,
         &state.config.upstream_base_url,
         route.needs_fallback_key,
     );
+    if state.config.coalesce_requests {
+        context_key.push_str(":credential:");
+        context_key.push_str(&credential_fingerprint(&headers));
+    }
 
     // 1. Exact cache lookup (O(1) via HashMap)
     if state.config.is_cache_enabled() && !has_no_store {
@@ -1412,10 +1588,35 @@ async fn handle_intercept(
             }
 
             // Non-streaming path
-            let bytes = res.bytes().await.unwrap_or_default();
-            let res_str = String::from_utf8_lossy(&bytes).to_string();
+            let bytes = if let Some(limit) = body_limit {
+                match read_bounded_body(res, limit).await {
+                    Ok(bytes) => bytes,
+                    Err(message) => {
+                        return with_route_headers(
+                            Response::builder(),
+                            route_label,
+                            &requested_model,
+                            &routed_model,
+                        )
+                        .status(StatusCode::BAD_GATEWAY)
+                        .header("content-type", "application/json")
+                        .header("x-stack-intercept", "error")
+                        .body(Body::from(
+                            serde_json::json!({"error":{"message":message}}).to_string(),
+                        ))
+                        .unwrap()
+                    }
+                }
+            } else {
+                res.bytes().await.unwrap_or_default()
+            };
 
-            if is_success {
+            // A reactive fallback used a different route than the original cache
+            // key. Share its result with this flight, but do not persist it under
+            // the primary namespace and later relabel it as a primary response.
+            let unchanged_cache_route =
+                body_limit.is_none() || route_label != "fallback" || route.needs_fallback_key;
+            if is_success && unchanged_cache_route {
                 if is_cache_eligible {
                     if let Some(ref key_hash) = cache_key_hash {
                         state
@@ -1469,6 +1670,11 @@ async fn handle_intercept(
                 }
             }
 
+            let body = if body_limit.is_some() {
+                Body::from(bytes)
+            } else {
+                Body::from(String::from_utf8_lossy(&bytes).to_string())
+            };
             with_route_headers(
                 Response::builder(),
                 route_label,
@@ -1477,7 +1683,7 @@ async fn handle_intercept(
             )
             .status(status)
             .header("x-stack-intercept", "miss")
-            .body(Body::from(res_str))
+            .body(body)
             .unwrap()
             .into_response()
         }
@@ -1513,6 +1719,69 @@ async fn handle_intercept(
                 builder = builder.header("content-type", "text/event-stream");
             }
             builder.body(body).unwrap().into_response()
+        }
+    }
+}
+
+#[cfg(test)]
+mod coalescing_http_tests {
+    use super::*;
+
+    fn config() -> ProxyConfig {
+        ProxyConfig {
+            coalesce_requests: true,
+            tenant_id_header: Some("x-tenant".into()),
+            ..ProxyConfig::defaults()
+        }
+    }
+
+    fn payload() -> serde_json::Value {
+        serde_json::json!({"model":"mock", "temperature":0, "messages":[{"role":"user", "content":"hello"}]})
+    }
+
+    #[test]
+    fn coalescing_key_isolates_credentials_tenants_and_controls() {
+        let cfg = config();
+        let p = payload();
+        let mut headers = HeaderMap::new();
+        let original = coalescing_key(&cfg, &headers, &p).unwrap();
+        for (name, value) in [
+            ("authorization", "Bearer local-a"),
+            ("x-tenant", "alpha"),
+            ("x-stack-intercept-no-route", "true"),
+            ("x-stack-intercept-no-semantic-cache", "true"),
+        ] {
+            headers.insert(name, value.parse().unwrap());
+            let changed = coalescing_key(&cfg, &headers, &p).unwrap();
+            assert_ne!(original, changed);
+            assert!(!changed.contains(value));
+            headers.remove(name);
+        }
+        let mut different = p.clone();
+        different["messages"][0]["content"] = "another request".into();
+        assert_ne!(Some(original), coalescing_key(&cfg, &headers, &different));
+    }
+
+    #[test]
+    fn coalescing_bypasses_disabled_streaming_and_noncacheable_requests() {
+        let mut cfg = config();
+        let headers = HeaderMap::new();
+        let p = payload();
+        cfg.coalesce_requests = false;
+        assert!(coalescing_key(&cfg, &headers, &p).is_none());
+        cfg.coalesce_requests = true;
+        cfg.cache_mode = config::CacheMode::Off;
+        assert!(coalescing_key(&cfg, &headers, &p).is_none());
+        cfg.cache_mode = config::CacheMode::Exact;
+        for (field, value) in [
+            ("stream", serde_json::json!(true)),
+            ("temperature", serde_json::json!(0.7)),
+            ("cache_control", serde_json::json!("no_store")),
+            ("tools", serde_json::json!([{"type":"function"}])),
+        ] {
+            let mut modified = p.clone();
+            modified[field] = value;
+            assert!(coalescing_key(&cfg, &headers, &modified).is_none());
         }
     }
 }

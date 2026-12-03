@@ -32,6 +32,7 @@ What StackIntercept implements — and what it deliberately does not:
 |---|---|---|
 | [x] | Transparent single-hop failover | On 429 / 5xx, re-dispatch to the configured fallback endpoint. One retry, transparent route headers. |
 | [x] | In-memory exact-match caching | SHA-256 over normalized (recursively key-sorted) JSON; local replay, no upstream call. |
+| [x] | Bounded request coalescing (opt-in) | Eligible concurrent JSON requests share one process-local upstream execution; caller cancellation is independent. |
 | [x] | First-class deterministic mode | `STACK_INTERCEPT_CACHE_MODE=exact` — zero neural model footprint. |
 | [x] | Tenant-labeled Prometheus metrics | `/admin/metrics/prometheus`. |
 | [ ] | Neural semantic caching | Available via Candle BGE (opt-in), off by default in exact mode. |
@@ -130,6 +131,18 @@ client = OpenAI(base_url="http://127.0.0.1:8080", api_key="sk-your-key")
 python test_mock_upstream.py    # 64 checks, no API key needed
 python test_routing.py          # 60 checks, no API key needed
 ```
+
+### Concurrent-request reliability
+
+Set `STACK_INTERCEPT_COALESCE_REQUESTS=true` to share simultaneous identical,
+cache-eligible non-streaming requests. The default is off. The registry isolates
+credentials, tenants, payloads and routing/cache opt-outs; bounds active keys,
+callers and response bodies; and releases capacity after failure or timeout.
+Streaming remains raw passthrough. This is process-local coalescing, not a
+distributed or provider-side exactly-once guarantee.
+
+See [design, failure cases and local measurements](docs/request-coalescing.md).
+The provider-free regression is `python test_coalescing.py --suite` after building.
 
 ## Download
 
