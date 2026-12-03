@@ -1,5 +1,8 @@
 //! Bounded, process-local sharing of cancellation-independent async work.
 
+#[cfg(test)]
+mod model_tests;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -309,7 +312,7 @@ mod tests {
             ..limits()
         })
         .unwrap();
-        let result = c.run("key".into(), || std::future::pending::<u8>()).await;
+        let result = c.run("key".into(), std::future::pending::<u8>).await;
         assert_eq!(result.unwrap_err(), Failure::TimedOut);
         assert!(c.inner.flights.lock().unwrap().is_empty());
         assert_eq!(*c.run("key".into(), || async { 5 }).await.unwrap().value, 5);
@@ -324,7 +327,7 @@ mod tests {
         .unwrap();
         let caller = {
             let c = c.clone();
-            tokio::spawn(async move { c.run("key".into(), || std::future::pending::<u8>()).await })
+            tokio::spawn(async move { c.run("key".into(), std::future::pending::<u8>).await })
         };
         admitted(&c, "key", 1).await;
         caller.abort();
