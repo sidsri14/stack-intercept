@@ -43,7 +43,7 @@ Files: docs/coalescing-model-checks.md; docs/benchmarks/coalescing-model-regress
 - [x] Document replay commands, coverage, dependency choice and sampling limits.
 - [x] Verify checked-in trace replay, explicit seed replay and repeatability.
 - [x] Run Rust suite and applicable existing HTTP harness; record results.
-- [ ] One independent review; fix important findings with regressions, commit and push existing draft PR.
+- [x] One independent review; fix important findings with regressions, commit and push existing draft PR.
 
 ## Execution ledger
 
