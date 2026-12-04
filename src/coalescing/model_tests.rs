@@ -32,6 +32,8 @@ struct Trace {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Event {
     Start { key: u8 },
+    Hold { caller: u64 },
+    Poll { caller: u64 },
     Cancel { caller: u64 },
     Finish { producer: u64, failed: bool },
     Advance { ticks: u64 },
@@ -89,6 +91,7 @@ struct Model {
     next_caller: u64,
     flights: BTreeMap<u8, ModelFlight>,
     ready: BTreeMap<u64, Outcome>,
+    held: BTreeSet<u64>,
     started: BTreeSet<u64>,
     stats: Stats,
 }
@@ -100,6 +103,7 @@ impl Model {
             next_caller: 0,
             flights: BTreeMap::new(),
             ready: BTreeMap::new(),
+            held: BTreeSet::new(),
             started: BTreeSet::new(),
             stats: Stats::default(),
         }
@@ -145,7 +149,22 @@ impl Model {
                     self.stats.producers += 1;
                 }
             }
+            Event::Hold { caller } => {
+                if self.ready.contains_key(&caller)
+                    || self
+                        .flights
+                        .values()
+                        .any(|f| f.callers.contains_key(&caller))
+                {
+                    self.held.insert(caller);
+                }
+            }
+            Event::Poll { caller } => {
+                self.held.remove(&caller);
+            }
             Event::Cancel { caller } => {
+                self.held.remove(&caller);
+                self.ready.remove(&caller);
                 for flight in self.flights.values_mut() {
                     if flight.callers.remove(&caller).is_some() {
                         self.stats.cancellations += 1;
@@ -202,6 +221,7 @@ struct Driver {
     next_caller: u64,
     callers: BTreeMap<u64, Running>,
     controls: BTreeMap<u64, oneshot::Sender<Payload>>,
+    held: BTreeSet<u64>,
     starts: Arc<Mutex<BTreeMap<u64, usize>>>,
 }
 
@@ -217,6 +237,7 @@ impl Driver {
             next_caller: 0,
             callers: BTreeMap::new(),
             controls: BTreeMap::new(),
+            held: BTreeSet::new(),
             starts: Arc::default(),
         }
     }
@@ -242,7 +263,16 @@ impl Driver {
                     }),
                 );
             }
+            Event::Hold { caller } => {
+                if self.callers.contains_key(&caller) {
+                    self.held.insert(caller);
+                }
+            }
+            Event::Poll { caller } => {
+                self.held.remove(&caller);
+            }
             Event::Cancel { caller } => {
+                self.held.remove(&caller);
                 self.callers.remove(&caller);
             }
             Event::Finish { producer, failed } => {
@@ -259,7 +289,11 @@ impl Driver {
     fn poll_callers(&mut self, ready: &mut BTreeMap<u64, Outcome>) {
         let waker = futures_util::task::noop_waker();
         let mut context = Context::from_waker(&waker);
+        let held = &self.held;
         self.callers.retain(|&caller, future| {
+            if held.contains(&caller) {
+                return true;
+            }
             if let Poll::Ready(result) = future.as_mut().poll(&mut context) {
                 let outcome = match result {
                     Ok(value) => Outcome::Value {
@@ -285,7 +319,13 @@ impl Driver {
             tokio::task::yield_now().await;
         }
         self.poll_callers(&mut actual);
-        let expected = std::mem::take(&mut model.ready);
+        let expected: BTreeMap<_, _> = model
+            .ready
+            .iter()
+            .filter(|(caller, _)| !model.held.contains(caller))
+            .map(|(&caller, outcome)| (caller, outcome.clone()))
+            .collect();
+        model.ready.retain(|caller, _| model.held.contains(caller));
         if actual != expected {
             return Err(format!(
                 "caller outcomes: actual={actual:?}, expected={expected:?}"
@@ -321,6 +361,16 @@ impl Driver {
             return Err(format!(
                 "factory starts: actual={starts:?}, expected={expected:?}"
             ));
+        }
+        let producers: BTreeSet<_> = model.flights.values().map(|f| f.producer).collect();
+        for (&producer, gate) in &self.controls {
+            let open = !gate.is_closed();
+            let expected = producers.contains(&producer);
+            if open != expected {
+                return Err(format!(
+                    "producer gate {producer}: open={open}, expected={expected}"
+                ));
+            }
         }
         Ok(())
     }
@@ -461,6 +511,58 @@ async fn fixed_boundary_trace_matches_reference_model() {
     let stats = verify(&trace).await;
     assert!(stats.joins > 0 && stats.overloads > 0 && stats.cancellations > 0);
     assert!(stats.successes > 0 && stats.failed_values > 0 && stats.timeouts > 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn old_unpolled_callers_do_not_change_a_replacement_flight() {
+    for release_old in [Event::Poll { caller: 0 }, Event::Cancel { caller: 0 }] {
+        let trace = Trace {
+            version: 1,
+            seed: u64::MAX - 1,
+            max_keys: 1,
+            max_callers: 1,
+            timeout_ticks: 10,
+            events: vec![
+                Event::Start { key: 0 },
+                Event::Hold { caller: 0 },
+                Event::Finish {
+                    producer: 0,
+                    failed: false,
+                },
+                Event::Start { key: 0 },
+                Event::Start { key: 0 },
+                release_old,
+                Event::Start { key: 0 },
+                Event::Finish {
+                    producer: 1,
+                    failed: false,
+                },
+            ],
+        };
+        let stats = verify(&trace).await;
+        assert_eq!(stats.producers, 2);
+        assert_eq!(stats.overloads, 2);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn abandoned_producer_future_is_dropped_at_deadline() {
+    let trace = Trace {
+        version: 1,
+        seed: u64::MAX - 2,
+        max_keys: 1,
+        max_callers: 1,
+        timeout_ticks: 10,
+        events: vec![
+            Event::Start { key: 0 },
+            Event::Cancel { caller: 0 },
+            Event::Advance { ticks: 10 },
+        ],
+    };
+    // Check receiver lifetime before cleanup drops its sender.
+    let stats = verify(&trace).await;
+    assert_eq!(stats.cancellations, 1);
+    assert_eq!(stats.timeouts, 1);
 }
 
 #[tokio::test(start_paused = true)]
