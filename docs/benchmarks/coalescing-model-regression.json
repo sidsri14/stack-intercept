@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "seed": 18446744073709551615,
+  "max_keys": 3,
+  "max_callers": 3,
+  "timeout_ticks": 10,
+  "events": [
+    {"op": "start", "key": 0},
+    {"op": "start", "key": 0},
+    {"op": "start", "key": 0},
+    {"op": "start", "key": 0},
+    {"op": "cancel", "caller": 1},
+    {"op": "start", "key": 0},
+    {"op": "start", "key": 1},
+    {"op": "start", "key": 4},
+    {"op": "start", "key": 5},
+    {"op": "finish", "producer": 0, "failed": false},
+    {"op": "start", "key": 0},
+    {"op": "finish", "producer": 5, "failed": true},
+    {"op": "start", "key": 1},
+    {"op": "advance", "ticks": 11},
+    {"op": "start", "key": 5},
+    {"op": "cancel", "caller": 10}
+  ]
+}

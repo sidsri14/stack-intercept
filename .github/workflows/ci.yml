@@ -16,18 +16,20 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
-      - run: cargo clippy -- -D warnings
+      - run: cargo clippy --all-targets -- -D warnings
 
   driftguard:
     name: DriftGuard Environment & Contract CI Check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Run DriftGuard
         uses: sidsri14/driftguard@v1
         with:
           env-scope: all
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          comment-pr: 'false'
 
   build:
     needs: [check]
@@ -66,6 +68,10 @@ jobs:
         run: python test_routing.py
       - name: Persistence and SSE tests
         run: python test_persistence_eviction_sse.py
+      - name: Coalescing, cancellation and isolation tests
+        run: |
+          python -m unittest test_coalescing_port_probe
+          python test_coalescing.py --suite
 
   package:
     needs: [check, integration]
