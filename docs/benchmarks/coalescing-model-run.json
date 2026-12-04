@@ -16,7 +16,7 @@
     "timeouts": 1708
   },
   "rust_tests": {
-    "library": 16,
+    "library": 18,
     "binary": 40,
     "failed": 0
   },
@@ -50,5 +50,21 @@
   "exhaustive_interleaving_exploration": false,
   "production_behaviour_changed": false,
   "spend_usd": 0,
-  "harness_sha256": "a5d4f79eb4c186e8341969b42b5f948557f7e77bb6ca714626462b3cca1dba21"
+  "harness_sha256": "afb18ab5f4daab7e7c37abb9ba7e7c6b7b37745efb176bc4af3e6383af2194e6",
+  "restored_review_mutant_prefixes_replayed": 2,
+  "independent_review": {
+    "reviewed_base": "63dde3d",
+    "reviewed_head": "8ec48bd",
+    "critical_findings": 0,
+    "important_findings": 2,
+    "minor_findings": 0,
+    "fixes": [
+      "hold/resume caller polling across same-key reuse",
+      "observe producer receiver lifetime before cleanup"
+    ],
+    "previous_harness_passed_review_mutants": true,
+    "new_regressions_rejected_review_mutants": true,
+    "final_full_suite_passed": 58,
+    "rereview_dispatched": false
+  }
 }

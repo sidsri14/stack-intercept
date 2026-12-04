@@ -23,9 +23,13 @@ Each command is followed by a bounded scheduler drain and a comparison of:
 - Active keys and caller counts, including zero-caller flights that still own
   producer capacity.
 - Every factory start: rejected and joining callers must not start factories.
+- Producer-future lifetime: a gate's receiver stays alive after its last caller
+  leaves and closes at the producer deadline, before cleanup drops its sender.
 
-Commands can start a caller, cancel one, finish a producer with a successful or
-failed value, or advance virtual time. Caller/producer IDs are assigned in start
+Commands can start a caller, hold or resume its polling, cancel one, finish a
+producer with a successful or failed value, or advance virtual time.
+Holding a caller postpones its result consumption without cancelling its work.
+Caller/producer IDs are assigned in start
 order, including rejected starts. Finishing an already-ended or never-started
 producer is a no-op. An implicit final deadline advance checks eventual cleanup.
 
@@ -34,6 +38,9 @@ key saturation, successful sharing, failed values, a later flight and complete
 caller abandonment. The seeded test uses SplitMix64 and 64 seeds with 256 commands
 each. Keys are eight synthetic labels with similar tenant/credential/payload
 components; this tests opaque-key separation, not HTTP identity derivation.
+Two directed tests additionally hold a completed caller across same-key reuse
+(then poll or drop it), and verify that a deadline drops an abandoned producer's
+actual gated future. Random schedules do not currently generate hold/poll events.
 
 ## Run and replay
 
@@ -102,13 +109,19 @@ failed on the expected outcome/registry mismatch in each case. Each mutation was
 restored byte-for-byte and the library suite passed again. Those deliberate
 faults are not reported as newly discovered product bugs and are not committed.
 
+One independent review identified two missing observations. The previous harness
+passed temporary faults that decremented the current flight when an old caller
+dropped, or detached a producer beyond its timeout. The new held-caller and
+receiver-lifetime checks reject those faults. Both were restored; their saved
+failure prefixes also replay against the correct implementation.
+
 ## Scope and trade-offs
 
 Paused time makes deadlines fast and reproducible. Controlled channels make
 producer completion explicit. The reference model provides a separate account
 of the contract rather than deriving expected values from the implementation.
 
-The driver compares checkpoints after quiescing a small, controlled executor.
+The driver compares after bounded scheduling checkpoints on a controlled executor.
 It samples command orderings; it does not enumerate all possible scheduler
 interleavings or OS-thread races. A seed passing is evidence about that schedule,
 not a proof of correctness. Existing multi-thread tests continue to cover

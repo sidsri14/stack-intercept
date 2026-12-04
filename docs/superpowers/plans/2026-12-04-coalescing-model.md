@@ -40,9 +40,9 @@ Interfaces: `Trace`/`Event` JSON; `run_trace(&Trace)` returns observed statistic
 
 Files: docs/coalescing-model-checks.md; docs/benchmarks/coalescing-model-regression.json; .env.example; README.md; docs/request-coalescing.md; .github/workflows/ci.yml (lint test targets too).
 
-- [ ] Document replay commands, coverage, dependency choice and sampling limits.
-- [ ] Verify checked-in trace replay, explicit seed replay and repeatability.
-- [ ] Run Rust suite and applicable existing HTTP harness; record results.
+- [x] Document replay commands, coverage, dependency choice and sampling limits.
+- [x] Verify checked-in trace replay, explicit seed replay and repeatability.
+- [x] Run Rust suite and applicable existing HTTP harness; record results.
 - [ ] One independent review; fix important findings with regressions, commit and push existing draft PR.
 
 ## Execution ledger
@@ -51,3 +51,7 @@ Files: docs/coalescing-model-checks.md; docs/benchmarks/coalescing-model-regress
 - Baseline:12 library tests PASS. Existing full CI61 previously completed SUCCESS.
 - User delegated technical choices and execution; no additional design/plan approval round requested.
 - Task1: default64seeds/16384commands PASS; both deliberate mutants failed and were restored. Full16library+40binary tests PASS; strict all-target Clippy and formatting PASS. Explicit seed7 repeated with equal outcomes; fixed and both saved mutant prefixes replay PASS. Empty exported controls first failed, then selected defaults after the fix. DriftGuard exact PR-mode PASS after declaring optional empty environment keys.
+
+- Final review:0Critical/2Important/0Minor. Reproduced that the previous harness passed old-caller/current-slot and detached-producer mutants. Added held-caller scheduling and gate-receiver lifetime checks; each new directed regression rejected its mutant. Restored production source,58Rust tests PASS; default64seed counts unchanged; all four saved mutant prefixes replay PASS. No new production defect claimed. Strict all-target Clippy, format and exact PR-mode DriftGuard PASS.
+- Final: Ruling: arbitrary executor wake delivery/interleavings remain outside manual-poll samples ? retain existing multi-thread tests and document the boundary ? cost: executor-specific wake bugs may escape this harness.
+- Final: Ruling: HTTP identity derivation, provider-side cancellation and distributed guarantees remain separate ? HTTP tests cover their own contracts; no remote-side-effect proof is claimed ? cost: registry schedules do not establish network/provider correctness.

@@ -11,13 +11,16 @@ successful or failed value, and advance virtual time. Compare admission,
 returned producer identity/value/shared status, active keys, caller counts and
 producer starts after each command. Detached producers remain active when their
 last caller leaves, until completion or deadline.
+Directed schedules can hold a caller unpolled across same-key reuse, then poll
+or drop it. Observe producer gate closure at deadlines before cleanup, so merely
+freeing a registry slot cannot hide a still-running Rust future.
 
 Run a fixed boundary trace and 64 seeded schedules of 256 generated commands.
 Use a stable, dependency-free integer PRNG. On a mismatch, save the executed
 prefix, seed and replayable JSON under ignored `target/`; also print the JSON if
 writing fails. Support one explicit seed or JSON trace through documented
 test-only environment variables. Reject malformed or oversized replay inputs.
-Verify that the harness detects deliberate admission and result-isolation
+Verify that the harness detects deliberate admission and key-isolation
 mutations, then restore the production source before committing.
 
 This samples controlled schedules on a single-thread Tokio executor. It is not
