@@ -1,0 +1,70 @@
+{
+  "date_ist": "2026-12-04",
+  "baseline_commit": "63dde3d4ae27af72f64f15be6389f474b1415d4f",
+  "scope": "controlled Rust registry schedules; no HTTP/network/provider traffic in model harness",
+  "default_seeds": 64,
+  "generated_commands_per_seed": 256,
+  "generated_commands": 16384,
+  "final_drains": "one implicit deadline advance per schedule",
+  "event_counts": {
+    "producers": 2244,
+    "joins": 2052,
+    "overloads": 3945,
+    "cancellations": 767,
+    "successes": 268,
+    "failed_values": 268,
+    "timeouts": 1708
+  },
+  "rust_tests": {
+    "library": 18,
+    "binary": 40,
+    "failed": 0
+  },
+  "repeat_seed": 7,
+  "repeat_seed_outcomes_equal": true,
+  "checked_in_trace_replayed": true,
+  "restored_mutant_prefixes_replayed": 2,
+  "deliberate_mutants_detected": [
+    {
+      "mutant": "admission",
+      "detected_by_actual_test_failure": true
+    },
+    {
+      "mutant": "key-isolation",
+      "detected_by_actual_test_failure": true
+    }
+  ],
+  "deliberate_mutants_committed": false,
+  "empty_exported_controls": "observed RED then GREEN; empty values select default seeds",
+  "http_regression": {
+    "successful_clients": 100,
+    "upstream_executions": 1,
+    "joined_callers": 99,
+    "failure_isolation_test_groups": 15,
+    "passed": true
+  },
+  "formatting_passed": true,
+  "all_target_strict_clippy_passed": true,
+  "pr_mode_driftguard_passed": true,
+  "formal_verification": false,
+  "exhaustive_interleaving_exploration": false,
+  "production_behaviour_changed": false,
+  "spend_usd": 0,
+  "harness_sha256": "afb18ab5f4daab7e7c37abb9ba7e7c6b7b37745efb176bc4af3e6383af2194e6",
+  "restored_review_mutant_prefixes_replayed": 2,
+  "independent_review": {
+    "reviewed_base": "63dde3d",
+    "reviewed_head": "8ec48bd",
+    "critical_findings": 0,
+    "important_findings": 2,
+    "minor_findings": 0,
+    "fixes": [
+      "hold/resume caller polling across same-key reuse",
+      "observe producer receiver lifetime before cleanup"
+    ],
+    "previous_harness_passed_review_mutants": true,
+    "new_regressions_rejected_review_mutants": true,
+    "final_full_suite_passed": 58,
+    "rereview_dispatched": false
+  }
+}

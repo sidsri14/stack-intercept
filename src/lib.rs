@@ -5,4 +5,5 @@
 //! in the library crate means the benchmark exercises exactly the code the
 //! proxy ships — no copy-paste drift.
 
+pub mod coalescing;
 pub mod simd;

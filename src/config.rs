@@ -25,6 +25,11 @@ struct FileConfig {
     reactive_failover: Option<bool>,
     failover_model: Option<String>,
     failover_status_codes: Option<Vec<u16>>,
+    coalesce_requests: Option<bool>,
+    coalesce_max_in_flight: Option<std::num::NonZeroUsize>,
+    coalesce_max_callers_per_key: Option<std::num::NonZeroUsize>,
+    coalesce_timeout_secs: Option<std::num::NonZeroU64>,
+    coalesce_max_response_bytes: Option<std::num::NonZeroUsize>,
 }
 
 #[derive(Debug, Clone)]
@@ -47,6 +52,11 @@ pub struct ProxyConfig {
     pub reactive_failover: bool,
     pub failover_model: Option<String>,
     pub failover_status_codes: Vec<u16>,
+    pub coalesce_requests: bool,
+    pub coalesce_max_in_flight: usize,
+    pub coalesce_max_callers_per_key: usize,
+    pub coalesce_timeout_secs: u64,
+    pub coalesce_max_response_bytes: usize,
 }
 
 impl ProxyConfig {
@@ -70,6 +80,11 @@ impl ProxyConfig {
             reactive_failover: true,
             failover_model: None,
             failover_status_codes: vec![429, 500, 502, 503, 504],
+            coalesce_requests: false,
+            coalesce_max_in_flight: 64,
+            coalesce_max_callers_per_key: 128,
+            coalesce_timeout_secs: 30,
+            coalesce_max_response_bytes: 2 * 1024 * 1024,
         }
     }
 
@@ -179,6 +194,21 @@ impl ProxyConfig {
         if let Some(v) = file_config.failover_status_codes {
             self.failover_status_codes = v;
         }
+        if let Some(v) = file_config.coalesce_requests {
+            self.coalesce_requests = v;
+        }
+        if let Some(v) = file_config.coalesce_max_in_flight {
+            self.coalesce_max_in_flight = v.get();
+        }
+        if let Some(v) = file_config.coalesce_max_callers_per_key {
+            self.coalesce_max_callers_per_key = v.get();
+        }
+        if let Some(v) = file_config.coalesce_timeout_secs {
+            self.coalesce_timeout_secs = v.get();
+        }
+        if let Some(v) = file_config.coalesce_max_response_bytes {
+            self.coalesce_max_response_bytes = v.get();
+        }
     }
 
     pub fn apply_env_overrides(&mut self) -> &mut Self {
@@ -269,6 +299,37 @@ impl ProxyConfig {
                 eprintln!("WARNING: STACK_INTERCEPT_FAILOVER_STATUS_CODES='{}' had no valid status codes, ignoring", v);
             }
         }
+        if let Ok(v) = std::env::var("STACK_INTERCEPT_COALESCE_REQUESTS") {
+            self.coalesce_requests = v == "true" || v == "1";
+        }
+        if let Ok(v) = std::env::var("STACK_INTERCEPT_COALESCE_MAX_IN_FLIGHT") {
+            match v.parse::<std::num::NonZeroUsize>() {
+                Ok(n) => self.coalesce_max_in_flight = n.get(),
+                Err(_) => eprintln!(
+                    "WARNING: STACK_INTERCEPT_COALESCE_MAX_IN_FLIGHT must be positive, ignoring"
+                ),
+            }
+        }
+        if let Ok(v) = std::env::var("STACK_INTERCEPT_COALESCE_MAX_CALLERS_PER_KEY") {
+            match v.parse::<std::num::NonZeroUsize>() {
+                Ok(n) => self.coalesce_max_callers_per_key = n.get(),
+                Err(_) => eprintln!("WARNING: STACK_INTERCEPT_COALESCE_MAX_CALLERS_PER_KEY must be positive, ignoring"),
+            }
+        }
+        if let Ok(v) = std::env::var("STACK_INTERCEPT_COALESCE_TIMEOUT_SECS") {
+            match v.parse::<std::num::NonZeroU64>() {
+                Ok(n) => self.coalesce_timeout_secs = n.get(),
+                Err(_) => eprintln!(
+                    "WARNING: STACK_INTERCEPT_COALESCE_TIMEOUT_SECS must be positive, ignoring"
+                ),
+            }
+        }
+        if let Ok(v) = std::env::var("STACK_INTERCEPT_COALESCE_MAX_RESPONSE_BYTES") {
+            match v.parse::<std::num::NonZeroUsize>() {
+                Ok(n) => self.coalesce_max_response_bytes = n.get(),
+                Err(_) => eprintln!("WARNING: STACK_INTERCEPT_COALESCE_MAX_RESPONSE_BYTES must be positive, ignoring"),
+            }
+        }
         self
     }
 
@@ -288,6 +349,71 @@ mod tests {
 
     /// Serializes config tests that modify env vars (cargo test runs in parallel).
     static CONFIG_TEST_MUTEX: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn coalescing_is_opt_in_with_bounded_defaults() {
+        let cfg = ProxyConfig::defaults();
+        assert!(!cfg.coalesce_requests);
+        assert_eq!(cfg.coalesce_max_in_flight, 64);
+        assert_eq!(cfg.coalesce_max_callers_per_key, 128);
+        assert_eq!(cfg.coalesce_timeout_secs, 30);
+        assert_eq!(cfg.coalesce_max_response_bytes, 2 * 1024 * 1024);
+    }
+
+    #[test]
+    fn coalescing_toml_accepts_positive_limits_and_rejects_zero() {
+        for key in [
+            "coalesce_max_in_flight",
+            "coalesce_max_callers_per_key",
+            "coalesce_timeout_secs",
+            "coalesce_max_response_bytes",
+        ] {
+            assert!(toml::from_str::<FileConfig>(&format!("{key} = 1")).is_ok());
+            assert!(toml::from_str::<FileConfig>(&format!("{key} = 0")).is_err());
+        }
+        let parsed: FileConfig = toml::from_str("coalesce_requests = true").unwrap();
+        assert_eq!(parsed.coalesce_requests, Some(true));
+    }
+
+    #[test]
+    fn coalescing_env_overrides_are_positive_and_invalid_values_keep_defaults() {
+        let _lock = CONFIG_TEST_MUTEX.lock().unwrap();
+        let values = [
+            ("STACK_INTERCEPT_COALESCE_REQUESTS", "true"),
+            ("STACK_INTERCEPT_COALESCE_MAX_IN_FLIGHT", "3"),
+            ("STACK_INTERCEPT_COALESCE_MAX_CALLERS_PER_KEY", "4"),
+            ("STACK_INTERCEPT_COALESCE_TIMEOUT_SECS", "5"),
+            ("STACK_INTERCEPT_COALESCE_MAX_RESPONSE_BYTES", "1024"),
+        ];
+        let saved: Vec<_> = values
+            .iter()
+            .map(|(k, _)| (*k, std::env::var(k).ok())) // driftguard-ignore: fixed test keys above; restore their previous values
+            .collect();
+        for (k, v) in values {
+            std::env::set_var(k, v);
+        }
+        let valid = ProxyConfig::from_env();
+        for (k, _) in values.into_iter().skip(1) {
+            std::env::set_var(k, "0");
+        }
+        let invalid = ProxyConfig::from_env();
+        for (k, old) in saved {
+            if let Some(v) = old {
+                std::env::set_var(k, v);
+            } else {
+                std::env::remove_var(k);
+            }
+        }
+        assert!(valid.coalesce_requests);
+        assert_eq!(valid.coalesce_max_in_flight, 3);
+        assert_eq!(valid.coalesce_max_callers_per_key, 4);
+        assert_eq!(valid.coalesce_timeout_secs, 5);
+        assert_eq!(valid.coalesce_max_response_bytes, 1024);
+        assert_eq!(invalid.coalesce_max_in_flight, 64);
+        assert_eq!(invalid.coalesce_max_callers_per_key, 128);
+        assert_eq!(invalid.coalesce_timeout_secs, 30);
+        assert_eq!(invalid.coalesce_max_response_bytes, 2 * 1024 * 1024);
+    }
 
     // Test 1a: Subprocess helper — only runs when invoked by
     // test_config_file_missing_exits via subprocess. Do not run standalone.
