@@ -18,6 +18,7 @@
     { "src": "^/v1/scan/?$", "dest": "https://ai-million-scan.onrender.com/v1/scan" },
     { "src": "^/v1/audit-mcp/?$", "dest": "https://ai-million-scan.onrender.com/v1/audit-mcp" },
     { "src": "^/v1/audit-pqc/?$", "dest": "https://ai-million-scan.onrender.com/v1/audit-pqc" },
+    { "src": "^/mcp/?$", "dest": "https://ai-million-scan.onrender.com/mcp" },
     { "src": "^/v1/rules/?$", "dest": "https://ai-million-scan.onrender.com/v1/rules" },
     { "src": "^/openapi\\.json$", "dest": "https://ai-million-scan.onrender.com/openapi.json" },
     { "src": "^/\\.well-known/x402$", "dest": "https://ai-million-scan.onrender.com/.well-known/x402" },

