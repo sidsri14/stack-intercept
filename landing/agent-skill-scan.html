@@ -92,6 +92,14 @@ console.log(await res.json());</code></pre>
   "disclaimer": "..."
 }</code></pre>
 
+<h2>Also available — MCP config audit ($0.02 / call)</h2>
+<p><code>POST https://stackintercept.com/v1/audit-mcp</code> — audits an MCP client config (<code>mcpServers</code>) or a <code>tools/list</code> payload for tool poisoning, hardcoded secrets in <code>env</code>, unpinned packages, dangerous args, and hidden token tax. Example body:</p>
+<pre><code>{"mcpServers": {"example": {"command": "npx", "args": ["-y", "@acme/mcp-server"], "env": {"API_KEY": "sk-live-example123"}}}}</code></pre>
+
+<h2>Also available — PQC readiness audit ($0.02 / call)</h2>
+<p><code>POST https://stackintercept.com/v1/audit-pqc</code> — scans source files for quantum-vulnerable algorithms (RSA, ECDSA/ECDH, Diffie-Hellman, Ed25519/X25519, weak hashes/ciphers), detects NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA) adoption, and returns a CBOM readiness report. Example body:</p>
+<pre><code>{"files": [{"name": "auth.ts", "text": "const jwtAlg = \"RS256\";\n// TODO: migrate to ML-DSA-65"}]}</code></pre>
+
 <h2>Free discovery routes</h2>
 <p><a href="/health">GET /health</a> · <a href="/v1/rules">GET /v1/rules</a> · <a href="/openapi.json">GET /openapi.json</a> · <a href="/.well-known/x402">GET /.well-known/x402</a></p>
 <p class="muted">Canonical x402 resource: <code>https://ai-million-scan.onrender.com/v1/scan</code> (proxied at <code>https://stackintercept.com/v1/scan</code>). Source: <a href="https://github.com/sidsri14/ai-million-scan">github.com/sidsri14/ai-million-scan</a>.</p>
