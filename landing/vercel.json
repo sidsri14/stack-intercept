@@ -8,6 +8,10 @@
     {
       "src": "blog/why-we-skipped-hnsw.html",
       "use": "@vercel/static"
+    },
+    {
+      "src": "agent-skill-scan.html",
+      "use": "@vercel/static"
     }
   ],
   "routes": [
@@ -17,6 +21,8 @@
     { "src": "^/\\.well-known/x402$", "dest": "https://ai-million-scan.onrender.com/.well-known/x402" },
     { "src": "^/health$", "dest": "https://ai-million-scan.onrender.com/health" },
     { "src": "/blog/why-we-skipped-hnsw", "dest": "/blog/why-we-skipped-hnsw.html" },
+    { "src": "^/agent-skill-scan/?$", "dest": "/agent-skill-scan.html" },
+    { "src": "^/scan/?$", "dest": "/agent-skill-scan.html" },
     { "handle": "filesystem" },
     { "src": "/(.*)", "dest": "/index.html" }
   ]
